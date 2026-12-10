@@ -1,0 +1,43 @@
+
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# Next.js
+/.next/
+/out/
+/build
+
+# Environment variables and secrets
+.env*
+!.env.example
+
+# Vercel
+.vercel
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# OS files
+.DS_Store
+*.pem
+
+# Temporary GTFS duplicates
+/tgsrtc-gtfs-temp/
+/tgsrtc-gtfs.zip
+
+# Coverage
+/coverage
+
+# Local backup and notes
+/gps-frontend-files.txt
+/app/page-backup.tsx
