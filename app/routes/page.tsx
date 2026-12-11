@@ -2,6 +2,20 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import type { JourneyBus } from "./JourneyMapCanvas";
+
+const JourneyMapCanvas = dynamic(
+  () => import("./JourneyMapCanvas"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[430px] items-center justify-center rounded-2xl bg-slate-100">
+        Loading live GPS map...
+      </div>
+    ),
+  }
+);
 
 type JourneyLeg = {
   bus?: string;
@@ -61,10 +75,10 @@ type LiveBus = {
   gpsAgeMinutes: number | null;
 };
 
-type BusApiResponse = {
+type JourneyBusApiResponse = {
   success: boolean;
   total: number;
-  buses: LiveBus[];
+  buses: JourneyBus[];
   fetchedAt?: string;
   error?: string;
 };
@@ -73,8 +87,6 @@ type Point = {
   lat: number;
   lon: number;
 };
-
-const CORRIDOR_RADIUS_KM = 5;
 
 function currentTime() {
   const now = new Date();
@@ -103,68 +115,6 @@ function parsePoint(value: string): Point | null {
   };
 }
 
-function haversineDistance(a: Point, b: Point): number {
-  const earthRadius = 6371;
-  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
-
-  const latDifference = toRadians(b.lat - a.lat);
-  const lonDifference = toRadians(b.lon - a.lon);
-
-  const value =
-    Math.sin(latDifference / 2) ** 2 +
-    Math.cos(toRadians(a.lat)) *
-      Math.cos(toRadians(b.lat)) *
-      Math.sin(lonDifference / 2) ** 2;
-
-  return (
-    2 *
-    earthRadius *
-    Math.atan2(Math.sqrt(value), Math.sqrt(1 - value))
-  );
-}
-
-// Approximate distance from a bus GPS point to the straight line
-// between the selected origin and destination.
-function distanceToCorridor(
-  bus: Point,
-  start: Point,
-  end: Point
-): number {
-  const averageLatitude = ((start.lat + end.lat) / 2) * (Math.PI / 180);
-  const kmPerDegreeLat = 111.32;
-  const kmPerDegreeLon = 111.32 * Math.cos(averageLatitude);
-
-  const x1 = 0;
-  const y1 = 0;
-
-  const x2 = (end.lon - start.lon) * kmPerDegreeLon;
-  const y2 = (end.lat - start.lat) * kmPerDegreeLat;
-
-  const px = (bus.lon - start.lon) * kmPerDegreeLon;
-  const py = (bus.lat - start.lat) * kmPerDegreeLat;
-
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-
-  const lengthSquared = dx * dx + dy * dy;
-
-  if (lengthSquared === 0) {
-    return haversineDistance(bus, start);
-  }
-
-  const projection = Math.max(
-    0,
-    Math.min(1, (px * dx + py * dy) / lengthSquared)
-  );
-
-  const closestX = x1 + projection * dx;
-  const closestY = y1 + projection * dy;
-
-  return Math.sqrt(
-    (px - closestX) ** 2 + (py - closestY) ** 2
-  );
-}
-
 function gpsStatusClass(status: LiveBus["gpsFreshness"]) {
   switch (status) {
     case "Live":
@@ -178,16 +128,16 @@ function gpsStatusClass(status: LiveBus["gpsFreshness"]) {
   }
 }
 
-function gpsAgeText(bus: LiveBus) {
-  if (bus.gpsAgeMinutes === null) {
+function gpsAgeText(age: number | null | undefined) {
+  if (age === null || age === undefined) {
     return "GPS time unavailable";
   }
 
-  if (bus.gpsAgeMinutes < 1) {
+  if (age < 1) {
     return "Updated less than a minute ago";
   }
 
-  return `Updated ${bus.gpsAgeMinutes} minutes ago`;
+  return `Updated ${age} minutes ago`;
 }
 
 export default function RoutesPage() {
@@ -199,13 +149,17 @@ export default function RoutesPage() {
   const [to, setTo] = useState("");
   const [departureTime, setDepartureTime] = useState("");
 
-  const [buses, setBuses] = useState<LiveBus[]>([]);
+  const [journeyBuses, setJourneyBuses] = useState<JourneyBus[]>([]);
   const [busLoading, setBusLoading] = useState(true);
   const [busError, setBusError] = useState("");
   const [busFetchedAt, setBusFetchedAt] = useState("");
 
   const loadJourneys = useCallback(
-    async (origin: string, destination: string, searchTime: string) => {
+    async (
+      origin: string,
+      destination: string,
+      searchTime: string
+    ) => {
       setLoading(true);
       setError("");
       setData(null);
@@ -249,37 +203,61 @@ export default function RoutesPage() {
     []
   );
 
+  // Load buses that match the actual selected GTFS journey route.
   const refreshLiveBuses = useCallback(async () => {
     try {
-      const response = await fetch("/api/buses", {
-        cache: "no-store",
+      const params = new URLSearchParams(window.location.search);
+
+      const origin = params.get("from") || from;
+      const destination = params.get("to") || to;
+
+      if (!origin || !destination) {
+        setJourneyBuses([]);
+        setBusLoading(false);
+        return;
+      }
+
+      const apiParams = new URLSearchParams({
+        from: origin,
+        to: destination,
       });
 
-      const result: BusApiResponse = await response.json();
+      const response = await fetch(
+        `/api/journey-buses?${apiParams.toString()}`,
+        {
+          cache: "no-store",
+        }
+      );
+
+      const result: JourneyBusApiResponse = await response.json();
 
       if (!response.ok || !result.success) {
         throw new Error(
-          result.error || "Unable to load live bus locations."
+          result.error || "Unable to load matching journey buses."
         );
       }
 
-      setBuses(Array.isArray(result.buses) ? result.buses : []);
+      setJourneyBuses(
+        Array.isArray(result.buses) ? result.buses : []
+      );
+
       setBusFetchedAt(result.fetchedAt || "");
       setBusError("");
     } catch (err) {
       setBusError(
         err instanceof Error
           ? err.message
-          : "Unable to refresh live buses."
+          : "Unable to refresh live journey buses."
       );
     } finally {
       setBusLoading(false);
     }
-  }, []);
+  }, [from, to]);
 
-  // Initial timetable search: calculate the current time only after mount.
+  // Initial timetable search.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+
     const origin = params.get("from") || "";
     const destination = params.get("to") || "";
     const time = currentTime();
@@ -291,7 +269,7 @@ export default function RoutesPage() {
     loadJourneys(origin, destination, time);
   }, [loadJourneys]);
 
-  // Live buses refresh independently of the journey planner.
+  // Refresh matching GPS buses immediately and every 60 seconds.
   useEffect(() => {
     refreshLiveBuses();
 
@@ -302,6 +280,7 @@ export default function RoutesPage() {
     return () => window.clearInterval(interval);
   }, [refreshLiveBuses]);
 
+  // Selected journey coordinates.
   const corridor = useMemo(() => {
     const start = parsePoint(from);
     const end = parsePoint(to);
@@ -313,42 +292,8 @@ export default function RoutesPage() {
     return { start, end };
   }, [from, to]);
 
-  const nearbyBuses = useMemo(() => {
-    if (!corridor) {
-      return [];
-    }
-
-    return buses
-      .map((bus) => ({
-        ...bus,
-        corridorDistance: distanceToCorridor(
-          {
-            lat: bus.latitude,
-            lon: bus.longitude,
-          },
-          corridor.start,
-          corridor.end
-        ),
-      }))
-      .filter((bus) => bus.corridorDistance <= CORRIDOR_RADIUS_KM)
-      .sort((a, b) => {
-        const priority = {
-          Live: 0,
-          Delayed: 1,
-          Unknown: 2,
-          Stale: 3,
-        };
-
-        const statusDifference =
-          priority[a.gpsFreshness] - priority[b.gpsFreshness];
-
-        if (statusDifference !== 0) {
-          return statusDifference;
-        }
-
-        return a.corridorDistance - b.corridorDistance;
-      });
-  }, [buses, corridor]);
+  // These buses have already been matched by the journey API.
+  const nearbyBuses = journeyBuses;
 
   function handleSearchAgain() {
     if (!departureTime) {
@@ -367,6 +312,7 @@ export default function RoutesPage() {
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-lg font-bold text-white">
               BT
             </span>
+
             <span className="text-base font-extrabold sm:text-lg">
               Telangana Bus Tracker
             </span>
@@ -397,12 +343,13 @@ export default function RoutesPage() {
           </p>
         </section>
 
-        {/* Journey search */}
+        {/* JOURNEY SEARCH */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-100 font-bold text-blue-700">
               01
             </div>
+
             <div>
               <h2 className="text-xl font-bold">Journey Search</h2>
               <p className="text-sm text-slate-500">
@@ -416,6 +363,7 @@ export default function RoutesPage() {
               <p className="mb-2 text-sm font-semibold text-slate-600">
                 Starting point
               </p>
+
               <div className="break-all rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium">
                 {data?.from?.name || from || "Not selected"}
               </div>
@@ -425,6 +373,7 @@ export default function RoutesPage() {
               <p className="mb-2 text-sm font-semibold text-slate-600">
                 Destination
               </p>
+
               <div className="break-all rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium">
                 {data?.to?.name || to || "Not selected"}
               </div>
@@ -443,7 +392,9 @@ export default function RoutesPage() {
               id="departureTime"
               type="time"
               value={departureTime}
-              onChange={(event) => setDepartureTime(event.target.value)}
+              onChange={(event) =>
+                setDepartureTime(event.target.value)
+              }
               className="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             />
           </div>
@@ -464,233 +415,349 @@ export default function RoutesPage() {
           )}
         </section>
 
-        {/* PRIMARY FEATURE: LIVE BUSES */}
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-100 p-5 sm:p-7">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-100 font-bold text-green-700">
-                  GPS
-                </div>
+        
+{/* PRIMARY FEATURE: LIVE RUNNING BUSES */}
+<section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-lg">
+  {/* Header */}
+  <div className="bg-gradient-to-r from-green-50 via-white to-blue-50 p-5 sm:p-7">
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex items-center gap-3">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-green-600 text-2xl text-white shadow-md">
+          🚌
+        </div>
 
-                <div>
-                  <h2 className="text-xl font-extrabold sm:text-2xl">
-                    Live Running Buses
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Buses detected near your selected journey corridor.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={refreshLiveBuses}
-                disabled={busLoading}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold transition hover:bg-slate-50 disabled:opacity-50"
-              >
-                {busLoading ? "Refreshing..." : "Refresh GPS"}
-              </button>
-            </div>
-
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl bg-slate-50 p-4">
-                <p className="text-xs font-medium text-slate-500">
-                  Nearby buses
-                </p>
-                <p className="mt-1 text-2xl font-extrabold">
-                  {nearbyBuses.length}
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-slate-50 p-4">
-                <p className="text-xs font-medium text-slate-500">
-                  Fresh GPS
-                </p>
-                <p className="mt-1 text-2xl font-extrabold text-green-700">
-                  {nearbyBuses.filter((bus) => bus.gpsFreshness === "Live").length}
-                </p>
-              </div>
-
-              <div className="col-span-2 rounded-xl bg-slate-50 p-4 sm:col-span-1">
-                <p className="text-xs font-medium text-slate-500">
-                  Search corridor
-                </p>
-                <p className="mt-1 text-2xl font-extrabold">
-                  {CORRIDOR_RADIUS_KM} km
-                </p>
-              </div>
-            </div>
-
-            {busFetchedAt && (
-              <p className="mt-3 text-xs text-slate-500">
-                Last feed refresh: {busFetchedAt}
-                {" · "}Automatic refresh every 60 seconds
-              </p>
-            )}
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-extrabold text-slate-900 sm:text-2xl">
+              Live Running Buses
+            </h2>
+            <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-800">
+              ● LIVE GPS
+            </span>
           </div>
 
-          <div className="p-5 sm:p-7">
-            {busLoading && buses.length === 0 ? (
-              <div className="rounded-xl bg-slate-50 p-8 text-center">
-                <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-green-100 border-t-green-600" />
-                <p className="mt-4 font-semibold">
-                  Loading live GPS buses...
-                </p>
-                <p className="mt-1 text-sm text-slate-500">
-                  Connecting to the TGSRTC live vehicle feed.
-                </p>
-              </div>
-            ) : busError && buses.length === 0 ? (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-5">
-                <p className="font-bold text-red-800">
-                  Live GPS data unavailable
-                </p>
-                <p className="mt-1 text-sm text-red-700">{busError}</p>
-                <button
-                  onClick={refreshLiveBuses}
-                  className="mt-4 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white"
-                >
-                  Try Again
-                </button>
-              </div>
-            ) : !corridor ? (
-              <div className="rounded-xl bg-slate-50 p-6 text-center">
-                <p className="font-bold">Journey locations required</p>
-                <p className="mt-2 text-sm text-slate-600">
-                  Select a starting point and destination on the home page
-                  to find buses near that corridor.
-                </p>
-              </div>
-            ) : nearbyBuses.length === 0 ? (
-              <div className="rounded-xl bg-slate-50 p-7 text-center">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-white text-lg font-bold text-slate-500">
-                  GPS
-                </div>
-                <h3 className="mt-4 text-lg font-bold">
-                  No buses detected near this corridor
-                </h3>
-                <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-600">
-                  The live feed currently has no vehicles within{" "}
-                  {CORRIDOR_RADIUS_KM} km of the straight-line corridor
-                  between your selected locations. This does not mean that
-                  no buses are operating elsewhere.
-                </p>
-                <button
-                  onClick={refreshLiveBuses}
-                  className="mt-5 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white hover:bg-blue-700"
-                >
-                  Refresh Live Buses
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-slate-700">
-                    {nearbyBuses.length} bus(es) within the search corridor
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Sorted by GPS freshness and distance
-                  </p>
-                </div>
+          <p className="mt-1 text-sm text-slate-600">
+            Track buses travelling along your selected road.
+          </p>
+        </div>
+      </div>
 
-                <div className="grid gap-4 md:grid-cols-2">
-                  {nearbyBuses.map((bus) => (
-                    <article
-                      key={bus.id}
-                      className="rounded-xl border border-slate-200 p-4 transition hover:border-blue-300 hover:shadow-sm"
+      <button
+        onClick={refreshLiveBuses}
+        disabled={busLoading}
+        className="rounded-xl bg-green-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        {busLoading ? "↻ Refreshing..." : "↻ Refresh GPS"}
+      </button>
+    </div>
+
+    {/* Statistics */}
+    <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="rounded-2xl border border-green-100 bg-white p-4 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Matching buses
+        </p>
+        <p className="mt-2 text-3xl font-extrabold text-green-700">
+          {nearbyBuses.length}
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          On your selected route
+        </p>
+      </div>
+
+      <div className="rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Fresh GPS
+        </p>
+        <p className="mt-2 text-3xl font-extrabold text-blue-700">
+          {nearbyBuses.filter(
+            (item) => item.bus.gpsFreshness === "Live"
+          ).length}
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          Recently updated positions
+        </p>
+      </div>
+
+      <div className="col-span-2 rounded-2xl border border-purple-100 bg-white p-4 shadow-sm sm:col-span-1">
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Route validation
+        </p>
+        <p className="mt-2 text-lg font-extrabold text-purple-700">
+          GTFS Road
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          Actual road geometry
+        </p>
+      </div>
+    </div>
+
+    {busFetchedAt && (
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+        <span>🕒 Last refresh: {busFetchedAt}</span>
+        <span>•</span>
+        <span>Automatic refresh every 60 seconds</span>
+      </div>
+    )}
+  </div>
+
+  {/* Live GPS content */}
+  <div className="p-5 sm:p-7">
+    {busLoading && journeyBuses.length === 0 ? (
+      <div className="rounded-2xl bg-slate-50 p-10 text-center">
+        <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-green-100 border-t-green-600" />
+        <p className="mt-4 font-bold text-slate-800">
+          Finding live buses...
+        </p>
+        <p className="mt-1 text-sm text-slate-500">
+          Checking live GPS positions against GTFS roads.
+        </p>
+      </div>
+    ) : busError && journeyBuses.length === 0 ? (
+      <div className="rounded-2xl border border-red-200 bg-red-50 p-6">
+        <p className="font-bold text-red-800">
+          Live GPS data unavailable
+        </p>
+        <p className="mt-2 text-sm text-red-700">
+          {busError}
+        </p>
+        <button
+          onClick={refreshLiveBuses}
+          className="mt-4 rounded-xl bg-red-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-red-800"
+        >
+          Try Again
+        </button>
+      </div>
+    ) : !corridor ? (
+      <div className="rounded-2xl bg-slate-50 p-7 text-center">
+        <p className="text-lg font-bold text-slate-800">
+          Journey locations required
+        </p>
+        <p className="mt-2 text-sm text-slate-600">
+          Select a starting point and destination on the home page.
+        </p>
+      </div>
+    ) : (
+      <>
+        {/* Map heading */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900">
+              📍 Live Bus GPS Map
+            </h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Follow buses along the selected GTFS road.
+            </p>
+          </div>
+
+          <span className="rounded-full bg-green-50 px-3 py-1.5 text-xs font-bold text-green-800">
+            {nearbyBuses.length} bus marker(s)
+          </span>
+        </div>
+
+        {/* Map */}
+        <div className="overflow-hidden rounded-2xl border border-slate-200 shadow-sm">
+          <JourneyMapCanvas
+            pickup={{
+              latitude: corridor.start.lat,
+              longitude: corridor.start.lon,
+            }}
+            destination={{
+              latitude: corridor.end.lat,
+              longitude: corridor.end.lon,
+            }}
+            buses={nearbyBuses}
+          />
+        </div>
+
+        {/* Map legend */}
+        <div className="mt-4 flex flex-wrap gap-4 text-xs font-medium text-slate-600">
+          <span className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-green-600" />
+            Pickup
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-red-600" />
+            Destination
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-amber-500" />
+            Live bus
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-1 w-5 rounded bg-blue-600" />
+            GTFS road
+          </span>
+        </div>
+
+        {/* Bus cards heading */}
+        <div className="mb-4 mt-8 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-extrabold text-slate-900">
+              Available Live Buses
+            </h3>
+            <p className="mt-1 text-sm text-slate-500">
+              Bus details and latest GPS locations.
+            </p>
+          </div>
+          <span className="text-sm font-bold text-green-700">
+            {nearbyBuses.length} found
+          </span>
+        </div>
+
+        {/* Empty state */}
+        {nearbyBuses.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-10 text-center">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-3xl shadow-sm">
+              🚌
+            </div>
+
+            <h3 className="mt-4 text-lg font-extrabold text-slate-800">
+              No matching live buses found
+            </h3>
+
+            <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-slate-600">
+              No live bus GPS positions currently match the selected
+              GTFS road segment. This does not mean that no buses
+              operate on this road.
+            </p>
+
+            <button
+              onClick={refreshLiveBuses}
+              className="mt-5 rounded-xl bg-green-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-green-700"
+            >
+              ↻ Refresh Live Buses
+            </button>
+          </div>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {nearbyBuses.map((item) => {
+              const bus = item.bus;
+
+              const locationName = "Live GPS Location";
+
+              return (
+                <article
+                  key={bus.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-green-300 hover:shadow-md"
+                >
+                  {/* Bus identity */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h4 className="text-xl font-extrabold text-slate-900">
+                        {bus.busNumber}
+                      </h4>
+                      <p className="mt-1 text-sm font-medium text-slate-500">
+                        {bus.serviceType || "Bus service"}
+                      </p>
+                    </div>
+
+                    <span
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold ${gpsStatusClass(
+                        bus.gpsFreshness as LiveBus["gpsFreshness"]
+                      )}`}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <p className="text-lg font-extrabold text-slate-900">
-                            {bus.busNumber}
-                          </p>
-                          <p className="mt-1 text-sm text-slate-600">
-                            {bus.serviceType}
-                          </p>
-                        </div>
+                      ● {bus.gpsFreshness}
+                    </span>
+                  </div>
 
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-bold ${gpsStatusClass(
-                            bus.gpsFreshness
-                          )}`}
-                        >
-                          {bus.gpsFreshness}
-                        </span>
-                      </div>
+                  {/* Bus information */}
+                  <div className="mt-5 grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">
+                        ⚡ Speed
+                      </p>
+                      <p className="mt-1 font-extrabold text-slate-900">
+                        {Number(bus.speed).toFixed(1)} km/h
+                      </p>
+                    </div>
 
-                      <div className="mt-4 grid grid-cols-2 gap-3">
-                        <div className="rounded-lg bg-slate-50 p-3">
-                          <p className="text-xs text-slate-500">
-                            Speed
-                          </p>
-                          <p className="mt-1 font-bold">
-                            {bus.speed.toFixed(1)} km/h
-                          </p>
-                        </div>
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">
+                        🛣️ Distance from road
+                      </p>
+                      <p className="mt-1 font-extrabold text-slate-900">
+                        {item.routeDistanceMeters} m
+                      </p>
+                    </div>
 
-                        <div className="rounded-lg bg-slate-50 p-3">
-                          <p className="text-xs text-slate-500">
-                            Corridor distance
-                          </p>
-                          <p className="mt-1 font-bold">
-                            {bus.corridorDistance.toFixed(2)} km
-                          </p>
-                        </div>
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">
+                        🧭 GPS direction
+                      </p>
+                      <p className="mt-1 font-extrabold text-slate-900">
+                        {Number(bus.bearing).toFixed(0)}°
+                      </p>
+                    </div>
 
-                        <div className="rounded-lg bg-slate-50 p-3">
-                          <p className="text-xs text-slate-500">
-                            GPS direction
-                          </p>
-                          <p className="mt-1 font-bold">
-                            {bus.bearing.toFixed(0)}°
-                          </p>
-                        </div>
+                    <div className="rounded-xl bg-slate-50 p-3">
+                      <p className="text-xs text-slate-500">
+                        🚌 Category
+                      </p>
+                      <p className="mt-1 font-extrabold text-slate-900">
+                        {bus.category || "Unknown"}
+                      </p>
+                    </div>
+                  </div>
 
-                        <div className="rounded-lg bg-slate-50 p-3">
-                          <p className="text-xs text-slate-500">
-                            Category
-                          </p>
-                          <p className="mt-1 font-bold">
-                            {bus.category}
-                          </p>
-                        </div>
-                      </div>
+                  {/* GPS age and depot */}
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span>
+                      🕒 {gpsAgeText(bus.gpsAgeMinutes)}
+                    </span>
+                    <span>
+                      {bus.depot || "Depot unavailable"}
+                    </span>
+                  </div>
 
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                        <span>{gpsAgeText(bus)}</span>
-                        <span>{bus.depot}</span>
-                      </div>
+                  {/* Location */}
+                  <div className="mt-4 rounded-xl border border-green-100 bg-green-50 p-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-green-700">
+                      Current nearby location
+                    </p>
+                    <p className="mt-1 flex items-center gap-2 text-sm font-bold text-green-900">
+                      <span>📍</span>
+                      {locationName}
+                    </p>
+                  </div>
 
-                      <a
-                        href={`https://www.google.com/maps?q=${bus.latitude},${bus.longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-4 inline-flex rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50"
-                      >
-                        View GPS Location
-                      </a>
-                    </article>
-                  ))}
-                </div>
-              </>
-            )}
-
-            {busError && buses.length > 0 && (
-              <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                Latest refresh failed: {busError}. Displaying the previously
-                retrieved GPS data.
-              </p>
-            )}
+                  {/* Google Maps */}
+                  <a
+                    href={`https://www.google.com/maps?q=${bus.latitude},${bus.longitude}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700 transition hover:bg-blue-100"
+                  >
+                    📍 View Bus on Google Maps
+                    <span aria-hidden="true">↗</span>
+                  </a>
+                </article>
+              );
+            })}
           </div>
-        </section>
+        )}
+      </>
+    )}
 
-        {/* SECONDARY FEATURE: JOURNEY RESULTS */}
+    {/* Refresh warning */}
+    {busError && journeyBuses.length > 0 && (
+      <p className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+        Latest refresh failed: {busError}. Displaying the previously
+        retrieved GPS data.
+      </p>
+    )}
+  </div>
+</section>
+
+
+        {/* SECONDARY FEATURE: TIMETABLE JOURNEY RESULTS */}
         <section>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-sm font-bold uppercase tracking-wider text-blue-600">
                 Timetable service
               </p>
+
               <h2 className="mt-1 text-2xl font-extrabold">
                 Available Journeys
               </h2>
@@ -700,6 +767,7 @@ export default function RoutesPage() {
           {loading && (
             <div className="mt-4 rounded-xl bg-white p-7 text-center shadow-sm">
               <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-blue-100 border-t-blue-600" />
+
               <p className="mt-3 font-semibold">
                 Checking timetable connections...
               </p>
@@ -711,7 +779,10 @@ export default function RoutesPage() {
               <p className="font-bold text-red-800">
                 Journey search unavailable
               </p>
-              <p className="mt-2 text-sm text-slate-600">{error}</p>
+
+              <p className="mt-2 text-sm text-slate-600">
+                {error}
+              </p>
             </div>
           )}
 
@@ -720,10 +791,12 @@ export default function RoutesPage() {
               <h3 className="font-bold text-slate-900">
                 No timetable journeys found
               </h3>
+
               <p className="mt-2 text-sm leading-6 text-slate-600">
                 No matching connections were returned for this departure
                 time. Try another time or check again later.
               </p>
+
               <p className="mt-3 text-sm font-semibold text-green-700">
                 Live GPS buses are displayed separately above.
               </p>
@@ -741,6 +814,7 @@ export default function RoutesPage() {
                     <span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-bold text-blue-700">
                       {option.label}
                     </span>
+
                     <span className="text-sm text-slate-500">
                       {option.changes} transfer(s)
                     </span>
@@ -748,13 +822,20 @@ export default function RoutesPage() {
 
                   <div className="mt-5 grid grid-cols-2 gap-4">
                     <div>
-                      <p className="text-sm text-slate-500">Departure</p>
+                      <p className="text-sm text-slate-500">
+                        Departure
+                      </p>
+
                       <p className="mt-1 text-2xl font-extrabold">
                         {option.leave}
                       </p>
                     </div>
+
                     <div>
-                      <p className="text-sm text-slate-500">Arrival</p>
+                      <p className="text-sm text-slate-500">
+                        Arrival
+                      </p>
+
                       <p className="mt-1 text-2xl font-extrabold">
                         {option.arrive}
                       </p>
@@ -769,13 +850,20 @@ export default function RoutesPage() {
                       ["Waiting", option.wait_min],
                     ].map(([label, value]) => (
                       <div key={String(label)}>
-                        <p className="text-xs text-slate-500">{label}</p>
-                        <p className="mt-1 font-bold">{value} min</p>
+                        <p className="text-xs text-slate-500">
+                          {label}
+                        </p>
+
+                        <p className="mt-1 font-bold">
+                          {value} min
+                        </p>
                       </div>
                     ))}
                   </div>
 
-                  <h3 className="mt-6 font-bold">Journey Details</h3>
+                  <h3 className="mt-6 font-bold">
+                    Journey Details
+                  </h3>
 
                   <div className="mt-3 space-y-3">
                     {option.legs.map((leg, legIndex) => (
@@ -788,6 +876,7 @@ export default function RoutesPage() {
                             <p className="font-bold text-blue-700">
                               Bus {leg.bus}
                             </p>
+
                             {leg.towards && (
                               <p className="mt-1 text-sm text-slate-600">
                                 Towards: {leg.towards}
@@ -799,9 +888,11 @@ export default function RoutesPage() {
                                 <p className="text-xs text-slate-500">
                                   Board at
                                 </p>
+
                                 <p className="font-semibold">
                                   {leg.board || "--"}
                                 </p>
+
                                 <p className="text-sm text-slate-600">
                                   {leg.board_at || "--"}
                                 </p>
@@ -811,9 +902,11 @@ export default function RoutesPage() {
                                 <p className="text-xs text-slate-500">
                                   Get down at
                                 </p>
+
                                 <p className="font-semibold">
                                   {leg.alight || "--"}
                                 </p>
+
                                 <p className="text-sm text-slate-600">
                                   {leg.arrive_at || "--"}
                                 </p>

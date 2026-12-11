@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿import { connection, NextRequest, NextResponse } from "next/server";
 import { readFile } from "fs/promises";
 import path from "path";
 
@@ -156,6 +156,7 @@ function distanceInMetres(
 }
 
 export async function GET(request: NextRequest) {
+	await connection();
   try {
     const params = request.nextUrl.searchParams;
 
