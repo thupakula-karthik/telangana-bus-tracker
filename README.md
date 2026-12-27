@@ -1,96 +1,88 @@
+<div align="center">
+
 # 🚌 Telangana Bus Tracker
+### EXPLORE ROUTES • FIND STOPS • PLAN JOURNEYS
 
-A Telangana-focused bus tracking and journey planning web application designed to help passengers explore bus locations, nearby stops and travel options.
+**A Telangana-focused public transport exploration and journey-planning web application.**
 
-## ✨ Features
+[![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/) [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/) [![Tailwind](https://img.shields.io/badge/Tailwind-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 
-- **Live Bus Tracking:** View available bus location information from the connected transport data source.
-- **Live Bus Map:** Explore bus locations using an interactive map.
-- **Nearby Buses:** Find buses around your current location.
-- **Bus Search:** Search for buses using their bus number.
-- **Journey Planning:** Search for travel options between supported stops.
-- **Nearby Bus Stops:** Discover bus stops using location-based search.
-- **Live Status:** View GPS freshness and live-feed information.
-- **Service Categories:** Explore different bus service categories.
+</div>
 
-## 🛠️ Technology Stack
+---
 
-- Next.js 16
-- React 19
-- TypeScript
-- Tailwind CSS
-- Leaflet
-- React Leaflet
-- GTFS transit data
-- TGSRTC-related live transit feeds
+## 🎬 The idea
+Finding a suitable bus, nearby stop and possible journey can be difficult when information is spread across sources. This project explores a unified digital experience for public transport information across Telangana.
 
-## 🏗️ Project Structure
+## ✨ Key capabilities
+- 🗺️ Interactive map for available vehicle information.
+- 🔎 Bus-number search.
+- 🚏 Location-based nearby stop discovery.
+- 🧭 Journey planning between supported places and stops.
+- 📍 Nearby bus exploration.
+- 🚌 Supported service categories.
+- 📡 Live-feed freshness and availability information.
 
+## 🧭 Passenger workflow
+```mermaid
+flowchart TD
+ A[Passenger] --> B[Telangana Bus Tracker]
+ B --> C{Choose a task}
+ C --> D[Search bus]
+ C --> E[Find nearby stop]
+ C --> F[Plan journey]
+ D --> G[Available bus information]
+ E --> H[Nearby stops]
+ F --> I[Supported route options]
+ G --> J[Map and details]
+ H --> J
+ I --> J
+```
+
+## 🏗️ System overview
+```mermaid
+flowchart LR
+ U[Passenger] --> W[Next.js Web App]
+ W --> API[Application API]
+ API --> GTFS[GTFS Transit Data]
+ API --> LIVE[Connected Live Feeds]
+ W --> MAP[Leaflet Map]
+ API --> PLAN[Journey Planning]
+```
+
+| Area | Technologies |
+|---|---|
+| Application | Next.js, React, TypeScript |
+| Styling | Tailwind CSS |
+| Mapping | Leaflet, React Leaflet |
+| Transit data | GTFS datasets |
+| Live information | Connected TGSRTC-related feeds |
+
+## 🗂️ Structure
 ```text
 telangana-bus-tracker/
-├── app/
-│   ├── api/
-│   ├── bus/
-│   └── page.tsx
-├── data/
-│   └── gtfs/
-├── lib/
+├── app/       # Pages and API routes
+├── data/gtfs/ # Transit data
+├── lib/       # Application utilities
 ├── public/
-├── package.json
 └── README.md
 ```
 
-## ⚙️ Getting Started
-
-### Prerequisites
-
-- Node.js
-- npm
-
-### 1. Clone the repository
+## 🚀 Run locally
+Requirements: Node.js and npm.
 
 ```bash
 git clone https://github.com/thupakula-karthik/telangana-bus-tracker.git
 cd telangana-bus-tracker
-```
-
-### 2. Install dependencies
-
-```bash
 npm install
-```
-
-### 3. Start the development server
-
-```bash
 npm run dev
 ```
+Open `http://localhost:3000`. Check a production build with `npm run build`.
 
-Open `http://localhost:3000` in your browser.
-
-### 4. Build for production
-
-```bash
-npm run build
-```
-
-## 🗺️ Data and Mapping
-
-The application uses transit datasets and connected live-feed services to display bus and stop information. The availability and freshness of live bus information depend on the upstream data provider.
-
-## 🎯 Project Goal
-
-To make public transportation information easier to explore and help passengers plan journeys across Telangana.
+## 📡 Data limitations
+Coverage, route availability and live vehicle freshness depend on connected datasets and upstream providers. A journey option may not be available for every origin/destination pair.
 
 ## 👨‍💻 Developer
+**Thupakula Karthik** · [GitHub](https://github.com/thupakula-karthik) · [LinkedIn](https://www.linkedin.com/in/karthikkucet/)
 
-**Thupakula Karthik**
-
-- GitHub: https://github.com/thupakula-karthik
-- LinkedIn: https://www.linkedin.com/in/karthikkucet/
-- Portfolio: https://thupakulakarthik.netlify.app/
-- Website Link: https://telangana-bus-tracker.vercel.app/
-
----
-
-*Built to make public transport information more accessible.*
+<div align="center">**Making public transport information easier to explore.** 🚌</div>
